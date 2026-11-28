@@ -119,14 +119,33 @@ class ProjectStorage {
     String? fileName,
   }) {
     _ensureBaseDirectories();
-    final cleanProjectName = _validateProjectName(projectName);
-    final normalizedFileName = _normalizeSqlFileName(
-      fileName ?? cleanProjectName,
+    final normalizedFileName = _resolveExportFileName(
+      projectName,
+      fileName,
+      'sql',
     );
     final outputPath =
         '${Directory.current.path}$_separator$normalizedFileName';
     final file = File(outputPath);
     file.writeAsStringSync(schemaState.toSqlDdl());
+    return outputPath;
+  }
+
+  String exportMermaid(
+    String projectName,
+    SchemaState schemaState, {
+    String? fileName,
+  }) {
+    _ensureBaseDirectories();
+    final normalizedFileName = _resolveExportFileName(
+      projectName,
+      fileName,
+      'mmd',
+    );
+    final outputPath =
+        '${Directory.current.path}$_separator$normalizedFileName';
+    final file = File(outputPath);
+    file.writeAsStringSync(schemaState.toMermaidEr());
     return outputPath;
   }
 
@@ -165,19 +184,31 @@ class ProjectStorage {
     return clean;
   }
 
-  String _normalizeSqlFileName(String fileName) {
-    final clean = fileName.trim();
+  /// Single rule for export file names: an explicit name wins, otherwise the
+  /// project name is used; only the [extension] differs between exports.
+  String _resolveExportFileName(
+    String projectName,
+    String? fileName,
+    String extension,
+  ) {
+    final cleanProjectName = _validateProjectName(projectName);
+    final clean = (fileName ?? cleanProjectName).trim();
     if (clean.isEmpty) {
-      throw const FormatException('Nome de arquivo SQL inválido.');
+      throw FormatException(
+        extension == 'sql'
+            ? 'Nome de arquivo SQL inválido.'
+            : 'Nome de arquivo inválido.',
+      );
     }
-    final withoutExtension = clean.toLowerCase().endsWith('.sql')
-        ? clean.substring(0, clean.length - 4)
+    final suffix = '.$extension';
+    final withoutExtension = clean.toLowerCase().endsWith(suffix)
+        ? clean.substring(0, clean.length - suffix.length)
         : clean;
     if (!_projectNamePattern.hasMatch(withoutExtension)) {
       throw const FormatException(
         'Nome de arquivo inválido. Use apenas letras, números, "_" e "-".',
       );
     }
-    return '$withoutExtension.sql';
+    return '$withoutExtension$suffix';
   }
 }

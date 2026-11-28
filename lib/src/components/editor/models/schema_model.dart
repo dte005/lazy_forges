@@ -380,6 +380,85 @@ class SchemaState {
     return buffer.toString();
   }
 
+  /// Renders the schema as a Mermaid `erDiagram`, in the same table, column
+  /// and foreign key order as the editor.
+  String toMermaidEr() {
+    final buffer = StringBuffer('erDiagram\n');
+
+    for (final table in tables) {
+      buffer.writeln('    ${_mermaidIdentifier(table.name)} {');
+      final foreignKeyColumns = table.foreignKeys
+          .map((fk) => fk.columnName)
+          .toSet();
+      for (final column in table.columns) {
+        final markers = <String>[
+          if (column.isPrimaryKey) 'PK',
+          if (foreignKeyColumns.contains(column.name)) 'FK',
+        ];
+        final parts = <String>[
+          _mermaidType(column),
+          _mermaidIdentifier(column.name),
+          if (markers.isNotEmpty) markers.join(', '),
+        ];
+        final comment = _mermaidComment(column);
+        if (comment != null) parts.add('"$comment"');
+        buffer.writeln('        ${parts.join(' ')}');
+      }
+      buffer.writeln('    }');
+    }
+
+    for (final table in tables) {
+      for (final fk in table.foreignKeys) {
+        buffer.writeln(
+          '    ${_mermaidIdentifier(fk.referenceTableName)} ||--o{ '
+          '${_mermaidIdentifier(table.name)} : "${_mermaidLabel(fk.columnName)}"',
+        );
+      }
+    }
+
+    return buffer.toString();
+  }
+
+  /// Turns any name into a valid Mermaid token: only letters, digits and `_`,
+  /// never starting with a digit.
+  String _mermaidIdentifier(String value) {
+    var clean = value.trim().replaceAll(RegExp(r'[^A-Za-z0-9_]'), '_');
+    if (clean.isEmpty) return '_';
+    if (RegExp(r'^[0-9]').hasMatch(clean)) clean = '_$clean';
+    return clean;
+  }
+
+  String _mermaidType(ColumnDef column) {
+    final raw = _normalizeType(column.type) == 'enum' ? 'enum' : column.type;
+    final clean = raw
+        .trim()
+        .replaceAll(RegExp(r'[^A-Za-z0-9_]+'), '_')
+        .replaceAll(RegExp(r'^_+|_+$'), '');
+    return clean.isEmpty ? 'unknown' : clean;
+  }
+
+  String? _mermaidComment(ColumnDef column) {
+    final parts = <String>[];
+    final description = column.description?.trim();
+    if (description != null && description.isNotEmpty) {
+      parts.add(description);
+    }
+    if (_normalizeType(column.type) == 'enum' &&
+        column.enumOptions.isNotEmpty) {
+      parts.add('enum: ${column.enumOptions.join(' | ')}');
+    }
+    if (parts.isEmpty) return null;
+    return _mermaidLabel(parts.join(' - '));
+  }
+
+  /// Text inside double quotes: no quotes or line breaks allowed.
+  String _mermaidLabel(String value) {
+    return value
+        .replaceAll('"', "'")
+        .replaceAll(RegExp(r'\s*[\r\n]+\s*'), ' ')
+        .trim();
+  }
+
   String _buildColumnSql(ColumnDef column) {
     final baseType = _normalizeType(column.type);
     final typeSql = baseType == 'enum' ? 'TEXT' : column.type.toUpperCase();
