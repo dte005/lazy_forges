@@ -82,6 +82,12 @@ The workflow fails if the tag differs from the `pubspec.yaml` version, and runs
 - Click the arrow buttons (`▲ ▼ ◄ ►`) at the ends of the scrollbars to move the graph 3 lines/columns per click. A scrollbar only appears when the graph overflows on that axis.
 - `PageUp` / `PageDown` scroll the graph vertically by one page; `Left` / `Right` scroll it horizontally while the command input is empty.
 
+## Highlighting relationships
+
+- Click a column row (name, type or tag) of a table in the graph to highlight its relationships: clicking a PK highlights every relationship that points to it, and clicking an FK highlights that FK's relationship. Highlighted lines are drawn on top, double-lined and bold, in their own color; the other lines do not change.
+- Click the same column again, or press `Esc`, to clear the highlight. If Help or the database-types window is open, the first `Esc` only closes it.
+- Columns without relationships are not selectable. The highlight is not saved in the project.
+
 ## Persistence and export
 
 - Projects are saved automatically under `./lazyforge_projects` (current working directory).

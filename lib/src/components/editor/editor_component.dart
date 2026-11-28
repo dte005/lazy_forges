@@ -47,6 +47,9 @@ class _EditorComponent extends State<EditorComponent> {
   StreamSubscription<ProcessSignal>? _sigintSubscription;
   String _copyFeedback = '';
   bool _copyFeedbackIsError = false;
+  // Column whose relationships are highlighted (lowercase names); transient,
+  // never saved to the project.
+  ({String table, String column})? _selectedColumn;
 
   static const Color _panelBackground = Colors.black;
   static const TextStyle _panelTextStyle = TextStyle(color: Colors.white);
@@ -241,6 +244,37 @@ class _EditorComponent extends State<EditorComponent> {
     }
   }
 
+  void _selectColumn(String table, String column) {
+    setState(() {
+      final current = _selectedColumn;
+      final isSame =
+          current != null && current.table == table && current.column == column;
+      _selectedColumn = isSame ? null : (table: table, column: column);
+    });
+  }
+
+  /// True while the selected column still has at least one relationship.
+  bool _selectionHasRelationships(({String table, String column}) selected) {
+    for (final table in _editorProvider.schemaState.tables) {
+      final tableName = table.name.toLowerCase();
+      for (final fk in table.foreignKeys) {
+        final referencedExists = _editorProvider.schemaState.tables.any(
+          (other) =>
+              other.name.toLowerCase() == fk.referenceTableName.toLowerCase(),
+        );
+        if (!referencedExists) continue;
+        final isSource =
+            tableName == selected.table &&
+            fk.columnName.toLowerCase() == selected.column;
+        final isTarget =
+            fk.referenceTableName.toLowerCase() == selected.table &&
+            fk.referenceColumnName.toLowerCase() == selected.column;
+        if (isSource || isTarget) return true;
+      }
+    }
+    return false;
+  }
+
   void _openOverlay(_Overlay overlay) {
     setState(() {
       _overlays
@@ -383,7 +417,12 @@ class _EditorComponent extends State<EditorComponent> {
             event.logicalKey == LogicalKey.keyQ &&
             _commandController.text.isEmpty);
     if (isLeaveKey) {
-      if (!_popTopOverlay()) component.onExit();
+      if (_popTopOverlay()) return true;
+      if (_selectedColumn != null) {
+        setState(() => _selectedColumn = null);
+        return true;
+      }
+      component.onExit();
       return true;
     }
     return false;
@@ -472,6 +511,10 @@ class _EditorComponent extends State<EditorComponent> {
 
   @override
   Component build(BuildContext context) {
+    final selected = _selectedColumn;
+    if (selected != null && !_selectionHasRelationships(selected)) {
+      _selectedColumn = null;
+    }
     return Stack(
       children: [
         Row(
@@ -511,6 +554,9 @@ class _EditorComponent extends State<EditorComponent> {
                                                   viewportWidth: constraints
                                                       .maxWidth
                                                       .floor(),
+                                                  selectedColumn:
+                                                      _selectedColumn,
+                                                  onColumnTap: _selectColumn,
                                                 ),
                                           ),
                                     ),
