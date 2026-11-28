@@ -21,7 +21,7 @@ LazyForge is a terminal IDE (TUI) for SQL schema modeling with a keyboard-driven
 - Define columns with types per database engine.
 - PK/FK relationships with graph visualization in the terminal.
 - Engine selection (`postgres`, `mysql`, `sqlite`).
-- Export schema to SQL DDL.
+- Export schema to SQL DDL or a Mermaid ER diagram.
 - Command history and productivity shortcuts in the editor.
 
 ## Installation (pub.dev)
@@ -74,8 +74,17 @@ The workflow fails if the tag differs from the `pubspec.yaml` version, and runs
 - `show types`
 - `show tables`
 - `export [file_name.sql]`
+- `export mermaid [file_name]`
 - `history`
 - `help`
+
+## Help panel
+
+`help` (or the `[help]` button) opens a panel with three tabs. Click a tab label or press `Tab` (command input empty) to switch; `Esc` closes it.
+
+- **SQL**: commands that model the schema (click one to copy it to the input).
+- **Export**: `export [file_name.sql]` (DDL) and `export mermaid [file_name]` (Mermaid ER).
+- **Info**: LazyForge version, logo and navigation hints.
 
 ## Canvas navigation
 
@@ -91,7 +100,8 @@ The workflow fails if the tag differs from the `pubspec.yaml` version, and runs
 ## Persistence and export
 
 - Projects are saved automatically under `./lazyforge_projects` (current working directory).
-- Exported SQL files are written to the current directory.
+- Exported files are written to the current directory: `export` writes `<name>.sql` (DDL) and `export mermaid` writes `<name>.mmd` (Mermaid `erDiagram`, renders in mermaid.live).
+- Without a file name, both exports use the project name chosen at creation (e.g. `loja.sql`, `loja.mmd`). An explicit name wins. `mermaid` is reserved: use `export mermaid.sql` for a DDL file named `mermaid`.
 
 ## Supported databases
 
