@@ -1,3 +1,17 @@
+## 1.1.4
+
+- Graph: click a column row (name, type or tag) to highlight its relationships.
+  A PK highlights every relationship that points to it; an FK highlights its
+  own relationship. Highlighted lines are drawn on top, double-lined and bold.
+  Click the same column again or press `Esc` to clear (not saved in the project).
+- Export: new `export mermaid [file_name]` command writes a Mermaid `erDiagram`
+  to `<name>.mmd`; `export` keeps writing the SQL DDL to `<name>.sql`.
+- Help: the panel now has three tabs (SQL, Export, Info). Click a tab or press
+  `Tab` with the command input empty to switch.
+- Help: the Info tab shows the LazyForge version.
+- Docs: README rewritten with screenshots, a getting-started flow, an interface
+  tour and grouped command reference.
+
 ## 1.0.4
 
 - Fix: the editor canvas did not move with the scrollbar arrows, PageUp/PageDown
