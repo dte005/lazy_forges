@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:nocterm/nocterm.dart';
 
+import '../../app_version.dart';
 import '../../services/clipboard_service.dart';
 import '../../services/storage/project_storage.dart';
 import './components/sidebar/sidebar_component.dart';
@@ -45,13 +46,17 @@ class _EditorComponent extends State<EditorComponent> {
   int _historyCursor = -1;
   String _historyDraft = '';
   StreamSubscription<ProcessSignal>? _sigintSubscription;
+  int _helpTab = 0;
   String _copyFeedback = '';
   bool _copyFeedbackIsError = false;
+  // Column whose relationships are highlighted (lowercase names); transient,
+  // never saved to the project.
+  ({String table, String column})? _selectedColumn;
 
   static const Color _panelBackground = Colors.black;
   static const TextStyle _panelTextStyle = TextStyle(color: Colors.white);
 
-  static const List<String> _helpCommandTemplates = [
+  static const List<String> _sqlHelpCommands = [
     'create table <table>',
     'delete table <table>',
     'create table <table> - add column <table> id string as pk; name string;',
@@ -71,9 +76,28 @@ class _EditorComponent extends State<EditorComponent> {
     'show database',
     'show types',
     'show tables',
-    'export',
     'history',
   ];
+
+  // (label shown, text copied to the input, description)
+  static const List<(String, String, String)> _exportHelpCommands = [
+    (
+      'export [file_name.sql]',
+      'export',
+      'Gera o DDL SQL do schema em <nome>.sql',
+    ),
+    (
+      'export mermaid [file_name]',
+      'export mermaid',
+      'Gera o diagrama ER Mermaid em <nome>.mmd',
+    ),
+  ];
+
+  static const List<String> _helpTabs = ['SQL', 'Export', 'Info'];
+
+  // Without a name, both exports use the name given to the project.
+  static const String _exportNameHint =
+      'Sem nome, usa o nome do projeto (ex.: loja.sql, loja.mmd)';
 
   @override
   void initState() {
@@ -241,8 +265,40 @@ class _EditorComponent extends State<EditorComponent> {
     }
   }
 
+  void _selectColumn(String table, String column) {
+    setState(() {
+      final current = _selectedColumn;
+      final isSame =
+          current != null && current.table == table && current.column == column;
+      _selectedColumn = isSame ? null : (table: table, column: column);
+    });
+  }
+
+  /// True while the selected column still has at least one relationship.
+  bool _selectionHasRelationships(({String table, String column}) selected) {
+    for (final table in _editorProvider.schemaState.tables) {
+      final tableName = table.name.toLowerCase();
+      for (final fk in table.foreignKeys) {
+        final referencedExists = _editorProvider.schemaState.tables.any(
+          (other) =>
+              other.name.toLowerCase() == fk.referenceTableName.toLowerCase(),
+        );
+        if (!referencedExists) continue;
+        final isSource =
+            tableName == selected.table &&
+            fk.columnName.toLowerCase() == selected.column;
+        final isTarget =
+            fk.referenceTableName.toLowerCase() == selected.table &&
+            fk.referenceColumnName.toLowerCase() == selected.column;
+        if (isSource || isTarget) return true;
+      }
+    }
+    return false;
+  }
+
   void _openOverlay(_Overlay overlay) {
     setState(() {
+      if (overlay == _Overlay.help) _helpTab = 0;
       _overlays
         ..remove(overlay)
         ..add(overlay);
@@ -339,6 +395,13 @@ class _EditorComponent extends State<EditorComponent> {
   }
 
   bool _handleCommandInputKeyEvent(KeyboardEvent event) {
+    // Tab cycles the Help tabs; only while the Help is open on an empty input.
+    if (event.logicalKey == LogicalKey.tab &&
+        _isHelpOpen &&
+        _commandController.text.isEmpty) {
+      setState(() => _helpTab = (_helpTab + 1) % _helpTabs.length);
+      return true;
+    }
     if (event.isControlPressed && event.logicalKey == LogicalKey.keyC) {
       _copyInputToClipboard();
       return true;
@@ -383,49 +446,167 @@ class _EditorComponent extends State<EditorComponent> {
             event.logicalKey == LogicalKey.keyQ &&
             _commandController.text.isEmpty);
     if (isLeaveKey) {
-      if (!_popTopOverlay()) component.onExit();
+      if (_popTopOverlay()) return true;
+      if (_selectedColumn != null) {
+        setState(() => _selectedColumn = null);
+        return true;
+      }
+      component.onExit();
       return true;
     }
     return false;
   }
 
-  Component _buildHelpWindow() {
-    final commandItems = <Component>[];
-    for (final command in _helpCommandTemplates) {
-      commandItems.add(
+  Component _helpCommandLine(String label, String copyText) {
+    return GestureDetector(
+      onTap: () => _copyHelpCommandToInput(copyText),
+      child: Text(label, style: const TextStyle(color: Colors.cyan)),
+    );
+  }
+
+  Component _buildHelpTabBar(int innerWidth) {
+    final labels = <Component>[];
+    for (var i = 0; i < _helpTabs.length; i++) {
+      final active = i == _helpTab;
+      labels.add(
         GestureDetector(
-          onTap: () => _copyHelpCommandToInput(command),
-          child: Text(command, style: const TextStyle(color: Colors.cyan)),
+          onTap: () => setState(() => _helpTab = i),
+          child: Text(
+            active ? '[${_helpTabs[i]}]' : ' ${_helpTabs[i]} ',
+            style: TextStyle(
+              fontWeight: active ? FontWeight.bold : FontWeight.normal,
+              color: active ? Colors.yellow : Colors.brightBlack,
+            ),
+          ),
+        ),
+      );
+      if (i < _helpTabs.length - 1) labels.add(const SizedBox(width: 1));
+    }
+    if (_helpTab < 2) {
+      labels.add(const Spacer());
+      // The full hint only fits next to the tabs on wide panels.
+      labels.add(
+        Text(
+          innerWidth >= 62
+              ? 'Clique no comando para copiar no input'
+              : 'clique copia',
+          style: _panelTextStyle,
         ),
       );
     }
+    return Row(children: labels);
+  }
+
+  /// Returns the content lines of the active Help tab.
+  List<Component> _buildHelpTabContent(int innerWidth) {
+    switch (_helpTab) {
+      case 0:
+        return [
+          for (final command in _sqlHelpCommands)
+            _helpCommandLine(command, command),
+        ];
+      case 1:
+        return [
+          for (final (label, copyText, description) in _exportHelpCommands) ...[
+            _helpCommandLine(label, copyText),
+            Text('  $description', style: _panelTextStyle),
+          ],
+          const Divider(style: DividerStyle.single),
+          const Text(_exportNameHint, style: _panelTextStyle),
+        ];
+      default:
+        return [
+          Text(
+            'LazyForge v$appVersion',
+            style: const TextStyle(
+              fontWeight: FontWeight.bold,
+              color: Colors.yellow,
+            ),
+          ),
+          // The logo is dropped (never clipped) when the panel is too narrow.
+          if (innerWidth >= _logoWidth) ..._buildLogo(),
+          const Divider(style: DividerStyle.single),
+          const Text(
+            'Historico: seta cima/baixo no input',
+            style: _panelTextStyle,
+          ),
+          const Text(
+            'Navegar: PageUp/PageDown, setas esq/dir (input vazio)',
+            style: _panelTextStyle,
+          ),
+          const Text(
+            'Mouse: clique nos comandos e nas setas das barras',
+            style: _panelTextStyle,
+          ),
+          const Text('Copiar input: Ctrl + C', style: _panelTextStyle),
+          const Text('Copiar feedback: Ctrl + E', style: _panelTextStyle),
+          const Text('Abas do help: Tab', style: _panelTextStyle),
+          const Text('ESC fecha help', style: _panelTextStyle),
+        ];
+    }
+  }
+
+  static const int _logoWidth = 20;
+
+  // Legend: Y amber block, u amber upper half, d amber lower half,
+  // space = dark (panel background), z/Z = cyan letters.
+  static const List<String> _logoRows = [
+    '       z  z  Z      ',
+    '    dYYYYYYYYYYYYYYd',
+    '  uYYYYuuYYYYuuYYYYY',
+    '   uuYYYYYYYYYYYYYYu',
+    '        YYYYYY      ',
+    '       YYYYYYYY     ',
+    '     dYYYYYYYYYYYd  ',
+    '     uuuuuuuuuuuuu  ',
+    '    YYYYYYYYYYYYYYY ',
+    '    uuuuuuuuuuuuuuu ',
+  ];
+
+  List<Component> _buildLogo() {
+    const amber = TextStyle(color: Colors.yellow);
+    const cyan = TextStyle(color: Colors.cyan, fontWeight: FontWeight.bold);
+    return [
+      for (final row in _logoRows)
+        Row(
+          children: [
+            for (final cell in row.padRight(_logoWidth).split(''))
+              Text(switch (cell) {
+                'Y' => '█',
+                'u' => '▀',
+                'd' => '▄',
+                _ => cell,
+              }, style: 'zZ'.contains(cell) ? cyan : amber),
+          ],
+        ),
+    ];
+  }
+
+  Component _buildHelpWindow(int maxWidth, int maxHeight) {
+    final width = maxWidth < 70 ? maxWidth : 70;
+    // Border (2) + padding (2) around the content.
+    final innerWidth = width - 4;
+    final content = _buildHelpTabContent(innerWidth);
+    // Panel chrome: border/padding (4), title + divider (2), tab bar (1).
+    // The rest scrolls vertically when the terminal is short.
+    final availableHeight = maxHeight - 7;
     return _buildOpaquePanel(
-      width: 70,
+      width: width.toDouble(),
       title: 'HELP',
       onClose: _closeHelpWindow,
       children: [
-        const Text(
-          'Clique no comando para copiar no input',
-          style: _panelTextStyle,
+        _buildHelpTabBar(innerWidth),
+        ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: availableHeight < 3 ? 3 : availableHeight.toDouble(),
+          ),
+          child: SingleChildScrollView(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: content,
+            ),
+          ),
         ),
-        const Divider(style: DividerStyle.single),
-        ...commandItems,
-        const Divider(style: DividerStyle.single),
-        const Text(
-          'Historico: seta cima/baixo no input',
-          style: _panelTextStyle,
-        ),
-        const Text(
-          'Navegar: PageUp/PageDown, setas esq/dir (input vazio)',
-          style: _panelTextStyle,
-        ),
-        const Text(
-          'Mouse: setas nas barras, botao direito arrasta',
-          style: _panelTextStyle,
-        ),
-        const Text('Copiar input: Ctrl + C', style: _panelTextStyle),
-        const Text('Copiar feedback: Ctrl + E', style: _panelTextStyle),
-        const Text('ESC fecha help', style: _panelTextStyle),
       ],
     );
   }
@@ -472,6 +653,10 @@ class _EditorComponent extends State<EditorComponent> {
 
   @override
   Component build(BuildContext context) {
+    final selected = _selectedColumn;
+    if (selected != null && !_selectionHasRelationships(selected)) {
+      _selectedColumn = null;
+    }
     return Stack(
       children: [
         Row(
@@ -492,37 +677,45 @@ class _EditorComponent extends State<EditorComponent> {
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
                           Expanded(
-                            child: Stack(
-                              children: [
-                                Positioned.fill(
-                                  child: SingleChildScrollView(
-                                    controller: _editorVerticalController,
-                                    child: LayoutBuilder(
-                                      builder: (context, constraints) =>
-                                          ListenableBuilder(
-                                            listenable:
-                                                _editorHorizontalController,
-                                            builder: (context, _) =>
-                                                TableGraphLayoutComponent(
-                                                  schemaState: _editorProvider
-                                                      .schemaState,
-                                                  horizontalController:
-                                                      _editorHorizontalController,
-                                                  viewportWidth: constraints
-                                                      .maxWidth
-                                                      .floor(),
-                                                ),
-                                          ),
+                            child: LayoutBuilder(
+                              builder: (context, stackConstraints) => Stack(
+                                children: [
+                                  Positioned.fill(
+                                    child: SingleChildScrollView(
+                                      controller: _editorVerticalController,
+                                      child: LayoutBuilder(
+                                        builder: (context, constraints) =>
+                                            ListenableBuilder(
+                                              listenable:
+                                                  _editorHorizontalController,
+                                              builder: (context, _) =>
+                                                  TableGraphLayoutComponent(
+                                                    schemaState: _editorProvider
+                                                        .schemaState,
+                                                    horizontalController:
+                                                        _editorHorizontalController,
+                                                    viewportWidth: constraints
+                                                        .maxWidth
+                                                        .floor(),
+                                                    selectedColumn:
+                                                        _selectedColumn,
+                                                    onColumnTap: _selectColumn,
+                                                  ),
+                                            ),
+                                      ),
                                     ),
                                   ),
-                                ),
-                                if (_isHelpOpen)
-                                  Positioned(
-                                    right: 0,
-                                    bottom: 0,
-                                    child: _buildHelpWindow(),
-                                  ),
-                              ],
+                                  if (_isHelpOpen)
+                                    Positioned(
+                                      right: 0,
+                                      bottom: 0,
+                                      child: _buildHelpWindow(
+                                        stackConstraints.maxWidth.floor(),
+                                        stackConstraints.maxHeight.floor(),
+                                      ),
+                                    ),
+                                ],
+                              ),
                             ),
                           ),
                           SizedBox(

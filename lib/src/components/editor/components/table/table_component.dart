@@ -1,4 +1,7 @@
 import 'package:nocterm/nocterm.dart';
+// TerminalCanvas is not exported by the public barrel.
+// ignore: implementation_imports
+import 'package:nocterm/src/framework/terminal_canvas.dart';
 
 import '../../models/graph_model.dart';
 import '../../models/schema_model.dart';
@@ -11,6 +14,8 @@ class TableGraphLayoutComponent extends StatelessComponent {
     required this.schemaState,
     this.horizontalController,
     this.viewportWidth = 0,
+    this.selectedColumn,
+    this.onColumnTap,
   });
 
   final SchemaState schemaState;
@@ -22,6 +27,14 @@ class TableGraphLayoutComponent extends StatelessComponent {
 
   /// Visible width in columns, used to compute the horizontal scroll extent.
   final int viewportWidth;
+
+  /// Column whose relationships are highlighted (lowercase table and column
+  /// names), or null when nothing is selected.
+  final ({String table, String column})? selectedColumn;
+
+  /// Called with lowercase table and column names when the user clicks a
+  /// column row that has at least one relationship.
+  final void Function(String table, String column)? onColumnTap;
 
   static const List<Color> _relationPalette = <Color>[
     Colors.cyan,
@@ -122,6 +135,14 @@ class TableGraphLayoutComponent extends StatelessComponent {
       canvasHeight,
       (_) => List<Color?>.filled(canvasWidth, null),
     );
+
+    final boldCanvas = List.generate(
+      canvasHeight,
+      (_) => List<bool>.filled(canvasWidth, false),
+    );
+    // Clickable column rows by canvas row; x ranges are in canvas columns.
+    final hitsByRow =
+        <int, List<({int x1, int x2, String table, String column})>>{};
 
     void drawAt(int x, int y, String char, {Color? color}) {
       final cx = x + offsetX;
@@ -273,6 +294,14 @@ class TableGraphLayoutComponent extends StatelessComponent {
             fit(label, innerWidth),
             color: relationColor,
           );
+          if (relationColor != null) {
+            hitsByRow.putIfAbsent(lineY + offsetY, () => []).add((
+              x1: node.x + 1 + offsetX,
+              x2: node.x + node.width - 2 + offsetX,
+              table: table.name.toLowerCase(),
+              column: column.name.toLowerCase(),
+            ));
+          }
         }
       }
     }
@@ -300,6 +329,110 @@ class TableGraphLayoutComponent extends StatelessComponent {
       drawAt(arrow.x, arrow.y, arrowChar, color: edgeColor);
     }
 
+    final selected = selectedColumn;
+    if (selected != null) {
+      final selectedKey = '${selected.table}::${selected.column}';
+      final highlighted = <int>{};
+      for (var i = 0; i < layout.edges.length; i++) {
+        final edge = layout.edges[i];
+        if (_columnKey(edge.sourceTable, edge.sourceColumn) == selectedKey ||
+            _columnKey(edge.targetTable, edge.targetColumn) == selectedKey) {
+          highlighted.add(i);
+        }
+      }
+
+      bool insideTable(int cx, int cy) {
+        for (final node in nodesByName.values) {
+          if (cx >= node.x + offsetX &&
+              cx < node.x + offsetX + node.width &&
+              cy >= node.y + offsetY &&
+              cy < node.y + offsetY + node.height) {
+            return true;
+          }
+        }
+        return false;
+      }
+
+      // Directions entering each cell: 1 up, 2 down, 4 left, 8 right.
+      final directions = <(int, int), int>{};
+      final cellColor = <(int, int), Color?>{};
+      void mark(int x, int y, int bits, Color? color) {
+        final key = (x + offsetX, y + offsetY);
+        directions[key] = (directions[key] ?? 0) | bits;
+        cellColor[key] = color;
+      }
+
+      for (final routed in routingPlan.routedEdges) {
+        if (!highlighted.contains(routed.edgeIndex)) continue;
+        final color = edgeColorByIndex[routed.edgeIndex];
+        for (final segment in routed.segments) {
+          if (segment.orientation == RouteOrientation.horizontal) {
+            final start = segment.x1 <= segment.x2 ? segment.x1 : segment.x2;
+            final end = segment.x1 <= segment.x2 ? segment.x2 : segment.x1;
+            for (var x = start; x <= end; x++) {
+              mark(
+                x,
+                segment.y1,
+                (x > start ? 4 : 0) | (x < end ? 8 : 0),
+                color,
+              );
+            }
+          } else {
+            final start = segment.y1 <= segment.y2 ? segment.y1 : segment.y2;
+            final end = segment.y1 <= segment.y2 ? segment.y2 : segment.y1;
+            for (var y = start; y <= end; y++) {
+              mark(
+                segment.x1,
+                y,
+                (y > start ? 1 : 0) | (y < end ? 2 : 0),
+                color,
+              );
+            }
+          }
+        }
+      }
+
+      String heavyGlyph(int bits) {
+        final vertical = bits & 3;
+        final horizontal = bits & 12;
+        if (horizontal == 0) return '║';
+        if (vertical == 0) return '═';
+        if (bits == 10) return '╔';
+        if (bits == 6) return '╗';
+        if (bits == 9) return '╚';
+        if (bits == 5) return '╝';
+        return '╬';
+      }
+
+      directions.forEach((cell, bits) {
+        final (cx, cy) = cell;
+        if (cy < 0 || cy >= canvas.length) return;
+        if (cx < 0 || cx >= canvas[cy].length) return;
+        if (insideTable(cx, cy)) return;
+        canvas[cy][cx] = heavyGlyph(bits);
+        colorCanvas[cy][cx] = cellColor[cell];
+        boldCanvas[cy][cx] = true;
+      });
+
+      for (final routed in routingPlan.routedEdges) {
+        if (!highlighted.contains(routed.edgeIndex)) continue;
+        final arrow = routed.arrowPoint;
+        final cx = arrow.x + offsetX;
+        final cy = arrow.y + offsetY;
+        if (cy < 0 || cy >= canvas.length) continue;
+        if (cx < 0 || cx >= canvas[cy].length) continue;
+        if (insideTable(cx, cy)) continue;
+        canvas[cy][cx] = switch (arrow.direction) {
+          ArrowDirection.up => '^',
+          ArrowDirection.down => 'v',
+          ArrowDirection.left => '<',
+          ArrowDirection.right => '>',
+        };
+        colorCanvas[cy][cx] = edgeColorByIndex[routed.edgeIndex];
+        boldCanvas[cy][cx] = true;
+      }
+    }
+
     final controller = horizontalController;
     var skip = 0;
     if (controller != null) {
@@ -315,11 +448,35 @@ class TableGraphLayoutComponent extends StatelessComponent {
     }
 
     final lines = <Component>[];
+    final tapHandler = onColumnTap;
     for (var rowIndex = 0; rowIndex < canvas.length; rowIndex++) {
+      final line = _buildCanvasLine(
+        canvas[rowIndex].sublist(skip),
+        colorCanvas[rowIndex].sublist(skip),
+        boldCanvas[rowIndex].sublist(skip),
+      );
+      final rowHits = hitsByRow[rowIndex];
+      if (tapHandler == null || rowHits == null) {
+        lines.add(line);
+        continue;
+      }
+      final origin = _LineOrigin();
       lines.add(
-        _buildCanvasLine(
-          canvas[rowIndex].sublist(skip),
-          colorCanvas[rowIndex].sublist(skip),
+        GestureDetector(
+          // nocterm reports `localPosition` in screen coordinates, so the
+          // line's own screen x is subtracted. The crop removed `skip`
+          // leading columns; add them back.
+          onTapDown: (details) {
+            final x =
+                (details.globalPosition.dx - origin.screenX).floor() + skip;
+            for (final hit in rowHits) {
+              if (x >= hit.x1 && x <= hit.x2) {
+                tapHandler(hit.table, hit.column);
+                return;
+              }
+            }
+          },
+          child: _OriginProbe(origin: origin, child: line),
         ),
       );
     }
@@ -330,7 +487,11 @@ class TableGraphLayoutComponent extends StatelessComponent {
     );
   }
 
-  Component _buildCanvasLine(List<String> row, List<Color?> colors) {
+  Component _buildCanvasLine(
+    List<String> row,
+    List<Color?> colors,
+    List<bool> bold,
+  ) {
     var lastNonSpace = -1;
     for (var i = row.length - 1; i >= 0; i--) {
       if (row[i] != ' ') {
@@ -348,15 +509,26 @@ class TableGraphLayoutComponent extends StatelessComponent {
     while (start <= lastNonSpace) {
       final color = colors[start];
       var end = start;
-      while (end + 1 <= lastNonSpace && colors[end + 1] == color) {
+      final isBold = bold[start];
+      while (end + 1 <= lastNonSpace &&
+          colors[end + 1] == color &&
+          bold[end + 1] == isBold) {
         end += 1;
       }
 
       final text = row.sublist(start, end + 1).join();
-      if (color == null) {
+      if (color == null && !isBold) {
         segments.add(Text(text));
       } else {
-        segments.add(Text(text, style: TextStyle(color: color)));
+        segments.add(
+          Text(
+            text,
+            style: TextStyle(
+              color: color,
+              fontWeight: isBold ? FontWeight.bold : null,
+            ),
+          ),
+        );
       }
       start = end + 1;
     }
@@ -414,4 +586,72 @@ class TableGraphLayoutComponent extends StatelessComponent {
         : ' -- ${column.description}';
     return '${column.name}: ${column.type}$enumText$suffix$descriptionText';
   }
+}
+
+/// Holds the render object of a canvas line to resolve its screen x.
+class _LineOrigin {
+  RenderObject? target;
+
+  /// Sums the parent offsets up the render tree (scrolling only moves y).
+  double get screenX {
+    var x = 0.0;
+    RenderObject? node = target;
+    while (node != null) {
+      final data = node.parentData;
+      if (data is BoxParentData) x += data.offset.dx;
+      node = node.parent;
+    }
+    return x;
+  }
+}
+
+class _OriginProbe extends SingleChildRenderObjectComponent {
+  const _OriginProbe({required this.origin, super.child});
+
+  final _LineOrigin origin;
+
+  @override
+  RenderObject createRenderObject(BuildContext context) =>
+      _RenderOriginProbe(origin);
+
+  @override
+  void updateRenderObject(
+    BuildContext context,
+    _RenderOriginProbe renderObject,
+  ) {
+    renderObject.origin = origin;
+    origin.target = renderObject;
+  }
+}
+
+class _RenderOriginProbe extends RenderObject
+    with RenderObjectWithChildMixin<RenderObject> {
+  _RenderOriginProbe(this.origin) {
+    origin.target = this;
+  }
+
+  _LineOrigin origin;
+
+  @override
+  void setupParentData(RenderObject child) {
+    if (child.parentData is! BoxParentData) {
+      child.parentData = BoxParentData();
+    }
+  }
+
+  @override
+  void performLayout() {
+    child?.layout(constraints, parentUsesSize: true);
+    size = constraints.constrain(child?.size ?? Size.zero);
+  }
+
+  @override
+  void paint(TerminalCanvas canvas, Offset offset) {
+    super.paint(canvas, offset);
+    child?.paint(canvas, offset);
+  }
+
+  @override
+  bool hitTestChildren(HitTestResult result, {required Offset position}) =>
+      child?.hitTest(result, position: position) ?? false;
 }

@@ -68,6 +68,11 @@ class CommandsProvider {
     '^change\\s+column\\s+$_identifier\\s+$_identifier\\s+type\\s+$_typeToken(?:\\s+options\\(([^)]*)\\))?\$',
     caseSensitive: false,
   );
+  // Checked before [_exportPattern]: `mermaid` is a reserved word of export.
+  static final RegExp _exportMermaidPattern = RegExp(
+    r'^export\s+mermaid(?:\s+([a-zA-Z0-9_-]+(?:\.mmd)?))?$',
+    caseSensitive: false,
+  );
   static final RegExp _exportPattern = RegExp(
     r'^export(?:\s+([a-zA-Z0-9_-]+(?:\.sql)?))?$',
     caseSensitive: false,
@@ -112,6 +117,29 @@ class CommandsProvider {
       return EditorCommandResult.success(
         'Tipos ${schemaState.databaseEngine.name}: ${allowed.join(', ')}',
       );
+    }
+
+    final exportMermaidMatch = _exportMermaidPattern.firstMatch(command);
+    if (exportMermaidMatch != null) {
+      if (schemaState.tables.isEmpty) {
+        return const EditorCommandResult.failure(
+          'Nada para exportar: o schema está vazio.',
+        );
+      }
+      try {
+        final path = projectStorage.exportMermaid(
+          projectName,
+          schemaState,
+          fileName: exportMermaidMatch.group(1),
+        );
+        return EditorCommandResult.success(
+          'Diagrama Mermaid exportado em: $path',
+        );
+      } catch (error) {
+        return EditorCommandResult.failure(
+          'Falha ao exportar diagrama Mermaid: $error',
+        );
+      }
     }
 
     final exportMatch = _exportPattern.firstMatch(command);
@@ -743,6 +771,6 @@ class CommandsProvider {
         'change column <table> <old> to <new> | '
         'alter column <table> <column> type <new_type> [options(v1|v2)] | '
         'change column <table> <column> type <new_type> [options(v1|v2)] | '
-        'export [nome_arquivo.sql] | history';
+        'export [nome_arquivo.sql] | export mermaid [nome_arquivo] | history';
   }
 }
