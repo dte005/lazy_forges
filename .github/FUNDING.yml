@@ -1,9 +1,9 @@
 # .github/FUNDING.yml
 
 github: dte005
-patreon: dte005
-tidelift: dart/lazy_forge
+# patreon: dte005
+# tidelift: dart/lazy_forge
 # community_bridge: LazyForges
 # polar: dte005
-# buy_me_a_coffee: dte005
+buy_me_a_coffee: danieldts2z
 custom: ['https://pub.dev/packages/lazy_forge']
