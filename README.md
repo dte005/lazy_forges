@@ -93,6 +93,9 @@ The workflow fails if the tag differs from the `pubspec.yaml` version, and runs
 - MySQL
 - SQLite
 
+## Discord
+https://discord.gg/nZ53Ec6us
+
 ## License
 
 MIT.
